@@ -1,0 +1,92 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caméras du monde</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<style>
+:root{--bg:#06101c;--fg:#e6f1fb;--mu:#7f9bb5;--pt:#2ee66b;--ln:#16304a;color-scheme:dark}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{padding:12px 16px 0;display:flex;justify-content:space-between;align-items:baseline}
+h1{font-size:19px;margin:0}header span{color:var(--pt);font-size:13px;font-weight:700}
+#w{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;touch-action:none}
+#z{position:absolute;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px}
+button{background:#12304a;color:var(--fg);border:0;border-radius:10px;font-weight:700;padding:10px 14px;font-size:15px}
+#z button{width:42px;height:42px;padding:0;font-size:22px}
+footer{padding:10px 16px 12px;border-top:1px solid var(--ln)}
+#x{float:right;padding:4px 10px}
+#t{display:block;font-size:16px}#s{display:block;color:var(--mu);font-size:13px;margin:2px 0 8px}
+#v{width:100%;height:32vh;border-radius:10px;background:#000;margin-bottom:8px;object-fit:contain}
+#v[hidden]{display:none}
+.row{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.row button{flex:none;font-size:13px;font-weight:500;padding:7px 12px;border-radius:99px;background:none;border:1px solid var(--ln)}
+.row button.on{border-color:var(--pt);color:var(--pt)}
+#q{width:100%;box-sizing:border-box;background:#0b1a2b;border:1px solid var(--ln);color:var(--fg);border-radius:10px;padding:9px 12px;font-size:16px;margin-bottom:6px}
+small{color:var(--mu);font-size:11px}
+</style></head><body>
+<header><h1>Caméras du monde</h1><span id="n"></span></header>
+<div id="w"><canvas id="c"></canvas><div id="z"><button id="zp">+</button><button id="zm">−</button></div></div>
+<footer><button id="x" onclick="shut()">✕</button><b id="t">Touche un point vert</b><span id="s">Tourne la Terre : on ne voit que la moitié à la fois.</span>
+<video id="v" hidden controls muted autoplay playsinline></video>
+<div class="row" id="f"></div>
+<input id="q" placeholder="Chercher (ville, pays, route…)"><div class="row" id="l"></div>
+<small>Flux publics : dépôt Live-Environment-Streams (GitHub)</small></footer>
+<script>
+const $=i=>document.getElementById(i),cv=$("c"),x=cv.getContext("2d"),v=$("v"),say=m=>$("s").textContent=m;
+const ENV=[["Tout",""],["Villes","urban"],["Plages","coastal"],["Montagnes","mountain"],["Ports","harbor"],["Lacs","lake"],["Nature","nature"],["Rivières","waterway"],["Lieux connus","landmark"],["Routes","traffic"]];
+let cams=[],vis=[],flt="",hls=null,tm=0;
+async function more(){
+ try{say("Chargement de la liste des caméras…");
+  const r=await fetch("https://raw.githubusercontent.com/william-ricchiuti/Live-Environment-Streams/main/streams.geojson"),j=await r.json();
+  j.features.forEach(f=>{const p=f.properties,g=f.geometry&&f.geometry.coordinates;
+   if(p&&p.url_type=="hls"&&p.status=="active"&&!p.source_url_requires&&g&&isFinite(g[0])&&isFinite(g[1]))
+    cams.push({id:cams.length,t:p.display_name||p.name,n:p.name||"",lat:g[1],lon:g[0],u:p.url,env:p.environment,cc:p.country_code||"",ex:p.coordinates_quality=="exact"})});
+  filt();say(cams.length?cams.length+" caméras en direct. Touche un point vert.":"Aucune caméra trouvée dans la liste.")}
+ catch(e){say("Impossible de charger la liste des caméras (connexion ?).")}}
+function filt(){vis=cams.filter(c=>!flt||c.env==flt);chips();[...$("f").children].forEach((b,i)=>b.classList.toggle("on",ENV[i][1]==flt))}
+function chips(){const q=$("q").value.toLowerCase(),L=$("l");L.innerHTML="";
+ vis.filter(c=>(c.t+" "+c.n+" "+c.cc).toLowerCase().includes(q)).slice(0,40).forEach(c=>{const b=document.createElement("button");b.textContent=(c.t||c.n).slice(0,28);b.onclick=()=>open(c);L.appendChild(b)});
+ $("n").textContent=vis.length+" caméras"}
+ENV.forEach(e=>{const b=document.createElement("button");b.textContent=e[0];b.onclick=()=>{flt=e[1];filt()};$("f").appendChild(b)});
+$("q").oninput=chips;
+let W,H,B,k=1,rot=[0,-25],feats=[],cen=[],sel=null,hl=null,drag=0,mv=0,px,py,tg=null,all={type:"FeatureCollection",features:[]};
+const sph={type:"Sphere"},grat=d3.geoGraticule10(),pj=d3.geoOrthographic().clipAngle(90).precision(.5),pa=d3.geoPath(pj,x);
+function rs(){const r=devicePixelRatio||1,w=$("w");W=w.clientWidth;H=w.clientHeight;cv.width=W*r;cv.height=H*r;cv.style.width=W+"px";cv.style.height=H+"px";x.setTransform(r,0,0,r,0,0);B=Math.min(W,H)*.46;pj.translate([W/2,H/2])}
+function fly(lat,lon){const a=-lon-rot[0];tg=[rot[0]+((a%360+540)%360-180),Math.max(-80,Math.min(80,-lat))]}
+function draw(t){
+ if(tg&&!drag){rot[0]+=(tg[0]-rot[0])*.1;rot[1]+=(tg[1]-rot[1])*.1;if(Math.abs(tg[0]-rot[0])+Math.abs(tg[1]-rot[1])<.05)tg=null}
+ else if(!drag&&!sel&&!hl)rot[0]+=.1;
+ pj.rotate(rot).scale(B*k);const ce=[-rot[0],-rot[1]];
+ x.clearRect(0,0,W,H);
+ x.beginPath();pa(sph);x.fillStyle="#0a1b2e";x.fill();
+ x.beginPath();pa(grat);x.strokeStyle="#13314d";x.lineWidth=.5;x.stroke();
+ x.beginPath();pa(all);x.fillStyle="#1d4a6e";x.fill();x.strokeStyle="#8cc0ee";x.lineWidth=.6;x.stroke();
+ if(hl){x.beginPath();pa(hl);x.fillStyle="#2f78ad";x.fill();x.strokeStyle="#cfe7fb";x.stroke()}
+ x.beginPath();pa(sph);x.strokeStyle="#3b7ab3";x.lineWidth=1.5;x.stroke();
+ if(k>=2){x.fillStyle="#d6e8f7";x.font="11px system-ui";x.textAlign="center";feats.forEach((f,i)=>{if(d3.geoDistance(cen[i],ce)<1.25){const q=pj(cen[i]);x.fillText(f.properties.name,q[0],q[1])}})}
+ x.fillStyle="#2ee66b";
+ for(const c of vis){c.v=d3.geoDistance([c.lon,c.lat],ce)<1.5;if(!c.v)continue;const q=pj([c.lon,c.lat]);c.q=q;x.fillRect(q[0]-2,q[1]-2,4,4)}
+ if(sel&&sel.v){const q=sel.q;x.strokeStyle="#fff";x.lineWidth=2;x.beginPath();x.arc(q[0],q[1],9+3*Math.sin(t/300),0,7);x.stroke();x.fillStyle="#fff";x.beginPath();x.arc(q[0],q[1],5,0,7);x.fill()}
+ requestAnimationFrame(draw)}
+function stop(){clearTimeout(tm);if(hls){hls.destroy();hls=null}v.pause();v.removeAttribute("src");v.load()}
+function open(c){sel=c;fly(c.lat,c.lon);$("t").textContent=c.t||c.n;say("Chargement…");stop();v.hidden=false;
+ tm=setTimeout(()=>{if(v.paused||v.readyState<3)say("Cette caméra ne répond pas. Essaie-en une autre.")},15000);
+ if(v.canPlayType("application/vnd.apple.mpegurl"))v.src=c.u;
+ else if(window.Hls&&Hls.isSupported()){hls=new Hls();hls.loadSource(c.u);hls.attachMedia(v)}
+ else return say("Ce navigateur ne lit pas ce flux.");
+ v.play().catch(()=>{})}
+v.onplaying=()=>{if(sel)say("● En direct · "+sel.cc+(sel.ex?"":" · position approximative (ville)"))};
+v.onerror=()=>say("Cette caméra ne répond pas. Essaie-en une autre.");
+function shut(){sel=null;stop();v.hidden=true;$("t").textContent="Touche un point vert";say("Tourne la Terre : on ne voit que la moitié à la fois.")}
+const zoom=f=>k=Math.max(1,Math.min(12,k*f));$("zp").onclick=()=>zoom(1.5);$("zm").onclick=()=>zoom(1/1.5);cv.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.2:1/1.2)};
+cv.onpointerdown=e=>{drag=1;mv=0;px=e.clientX;py=e.clientY;tg=null;cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{if(!drag)return;const dx=e.clientX-px,dy=e.clientY-py,s=57.3/(B*k);mv+=Math.abs(dx)+Math.abs(dy);rot[0]+=dx*s;rot[1]=Math.max(-90,Math.min(90,rot[1]-dy*s));px=e.clientX;py=e.clientY};
+cv.onpointerup=e=>{drag=0;if(mv>8)return;const r=cv.getBoundingClientRect(),X=e.clientX-r.left,Y=e.clientY-r.top;
+ let b=null,m=22;for(const c of vis)if(c.v){const d=Math.hypot(c.q[0]-X,c.q[1]-Y);if(d<m){m=d;b=c}}
+ if(b)return open(b);
+ const p=pj.invert([X,Y]);if(p){hl=feats.find(f=>d3.geoContains(f,p))||null;$("t").textContent=hl?hl.properties.name:"En pleine mer"}};
+fetch("https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json").then(r=>r.json()).then(w=>{all=topojson.feature(w,w.objects.countries);feats=all.features;cen=feats.map(f=>d3.geoCentroid(f))}).catch(()=>{});
+addEventListener("resize",rs);rs();filt();requestAnimationFrame(draw);more();
+</script></body></html>
